@@ -92,6 +92,18 @@ void updateLightPosition(FVec3& point, float radius, float angle) {
 //GRRLIB Enviromental Mapping, tah guapo
 //Fix text Renderer memory
 
+// WHEN FREE TIME, COMPILE AND CHECK:
+// lit-multi
+// lit-cartoon
+// tg-spheremap reflejos
+// tex-layer DECALS
+// tex-tc-alloc CACHE
+// tev-one-op -> Esta bastante chulo para entender la pipeline del TEV
+// tev-swap, tev-complex (5 TEV STAGES)
+// tev-ztex AGUITA
+// multidemos: https://archive.org/details/gamecube-kiosk-demos-interactive-multi-game-demo-discs-rvz-format
+// tf-stitch  tf-reflect tf-mirror tf-clip-bug
+
 //Lesson 19, Particles!!
 
 #ifdef KIRBY_EASTER_EGG
@@ -379,7 +391,6 @@ void moveCameraToTarget(Camera& camera, Options& opt, float deltaTime, cFVec3& s
 }
 #endif
 
-
 //1 ms = 40,500 ticks
 int main(int argc, char **argv) {
     // size_t MemoryUsedAtbeginning = (uintptr_t)SYS_GetArena1Lo() - (uintptr_t)SYS_GetArena1Hi;
@@ -406,7 +417,7 @@ int main(int argc, char **argv) {
     Renderer::Initialize();
     
     TextRenderer text;
-    Camera currentCam(FVec3{0.0f, 30.0f, 50.0f}, -20, -90, CameraSpeed);
+    Camera currentCam(FVec3{0.0f, 20.0f, 8.0f}, -20, -90, CameraSpeed);
 
 
     auto MemoryUsedByVoxel = Memory::getTotalMemoryUsed();
@@ -435,6 +446,9 @@ int main(int argc, char **argv) {
 #ifdef KIRBY_EASTER_EGG
     kirbyInfo info;
     initKirby();
+    #if KIRBY_WITH_OUTLINE      // OUTLINE
+        Renderer::InitOutline();
+    #endif  // OUTLINE
 
 #endif
 
@@ -525,7 +539,9 @@ int main(int argc, char **argv) {
 #endif
 
         Renderer::BindTexture(blocksTexture, 0);
-        Renderer::SetTextureCoordScaling(0, TILE_SIZE, TILE_SIZE);
+        Renderer::SetTextureCoordScaling(GX_TEXCOORD0, GX_ENABLE,TILE_SIZE, TILE_SIZE);
+        Renderer::SetBlend(BLEND_MODE::MODE_OFF);   //GX_SetBlendMode( GX_BM_BLEND, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR );
+        
 
 #ifndef OPTIMIZATION_NO_LIGHTNING_DATA      
         if(options.lightning) {
@@ -556,7 +572,24 @@ int main(int argc, char **argv) {
     #ifdef KIRBY_IN_DISPLAY_LIST
             GX_SetCurrentMtx(GX_PNMTX0); //Reset to original Matrix :3
     #endif
+
+    #if KIRBY_WITH_OUTLINE      // OUTLINE
+        static float rainbowTime = 0.0f;
+        // Update timer
+        rainbowTime += deltaTime;
+
+        // Compute RGB using sine functions
+        u8 r = (u8)(128.0f + 127.0f * sin(rainbowTime * 2.0f));
+        u8 g = (u8)(128.0f + 127.0f * sin(rainbowTime * 2.0f + 2.0944f)); // +120°
+        u8 b = (u8)(128.0f + 127.0f * sin(rainbowTime * 2.0f + 4.1888f)); // +240°
+
+        Renderer::DrawOutline({r, g, b, 255});
+    #endif // OUTLINE
 #endif
+        
+        Renderer::SetTextureCoordScaling(GX_TEXCOORD0, GX_ENABLE,TILE_SIZE, TILE_SIZE);
+        Renderer::SetAlphaTest(true);     // FOR THE HERBS
+        Renderer::SetBlend(BLEND_MODE::ALPHA);  // FOR THE WATER
 
         //Chunks to Draw:
         Vector<Chunk*> chunksToRender;

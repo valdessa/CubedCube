@@ -512,8 +512,6 @@ static U8 tileTexCoordsTriangle[6][2] = {
 };
 #endif
 
-u8 kirbyTexCoords[24];
-
 struct FrameInterval {
     float start;
     float end;
@@ -532,13 +530,32 @@ struct FrameInterval {
 //     {54.0f, NumFrames, 6},
 // };
 
+
+static u8 KIRBY_BODY_ID = ASFT(8);
+static GXColor KIRBY_BODY_COLOR_ALPHA {0, 0, 0, KIRBY_BODY_ID};
+
 #ifdef KIRBY_IN_DISPLAY_LIST
-static void* displayList = nullptr;
-static U32 displayListSize = 0;
-static u8 kirbyRowTexture = 4;
-static u8 kirbyColumnTexture = 7;
-Mtx MatricesInGC2[MAX_KIRBY + 1][3] ATTRIBUTE_ALIGN(32);;
-//static Mtx MatricesInGC[3] ATTRIBUTE_ALIGN(32);
+    static void* displayList = nullptr;
+    static U32 displayListSize = 0;
+    static u8 kirbyRowTexture = 4;
+    static u8 kirbyColumnTexture = 7;
+
+    // ====== ARRAY: Bones ====== //
+    Mtx MatricesInGC2[MAX_KIRBY + 1][3] ATTRIBUTE_ALIGN(32);
+    //static Mtx MatricesInGC[3] ATTRIBUTE_ALIGN(32);
+
+    // ====== ARRAY: UVs ====== //
+    u8 kirbyTexCoords[24];
+
+    // ====== ARRAY: Colors ====== //
+    static GXColor kirbyClr[] ATTRIBUTE_ALIGN(32) = {
+        //  R,   G,   B,   A(ID)
+        {  255, 171, 224, KIRBY_BODY_ID }, // ARM
+        {  255, 171, 224, KIRBY_BODY_ID }, // ARM
+        {  204, 0,   21, ASFT(5) }, // LEG
+        {  204, 0,   21, ASFT(5) }, // LEG
+
+    };
 #endif
 
 constexpr u8 GX_PNMTX_VALUES[] = {
@@ -623,9 +640,9 @@ static void ConvertToGameCubeMatrix(const glm::mat4& glmMatrix, Mtx& gameCubeMat
 
 #ifdef KIRBY_IN_DISPLAY_LIST
 static void drawKirbyForDisplayListInside() {
-    for(u8 j = 0; j < 5; j++) {
-        bool texture =  j == 0 ? true : false;
-        if(j <= 1) {
+    for(u8 bodyPart = 0; bodyPart < 5; bodyPart++) {
+        bool texture =  bodyPart == 0 ? true : false;
+        if(bodyPart <= 1) {
 #ifdef OPTIMIZATION_NO_LIGHTNING_DATA
             Renderer::PrepareToRenderInVX0(true, false, !texture, texture);
 #else
@@ -633,18 +650,31 @@ static void drawKirbyForDisplayListInside() {
 #endif
             GX_SetVtxDesc(GX_VA_PTNMTXIDX , GX_DIRECT);
             if(texture) {
-                GX_SetVtxDesc(GX_VA_TEX0, GX_INDEX8);
-                //todo: this will not work with lightning!!
-                GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
+                GX_SetVtxDesc(GX_VA_TEX0, GX_INDEX8);   // IT COMES FROM THE ARRAY
+                //GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
+
+                //We want to use:
+                // Color -> From Texture  [GX_SRC_REG]  
+                // Alpha -> From Material [GX_SRC_REG], because the Kirby Face cannot have vertex alpha... ASFT(8)
+                GX_SetChanCtrl(GX_COLOR0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+                GX_SetChanCtrl(GX_ALPHA0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+                
             }else {
-                GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_VTX, GX_SRC_VTX, 0, GX_DF_NONE, GX_AF_NONE);
+                GX_SetVtxDesc(GX_VA_CLR0, GX_INDEX8);   // IT COMES FROM THE ARRAY
+                //GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_VTX, GX_SRC_VTX, 0, GX_DF_NONE, GX_AF_NONE);
+
+                //We want to use:
+                // Color -> From Vertex [GX_SRC_VTX]
+                // Alpha -> From Vertex [GX_SRC_VTX]
+                GX_SetChanCtrl(GX_COLOR0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+                GX_SetChanCtrl(GX_ALPHA0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
             }
         }
         
         GX_Begin(GX_TRIANGLES, GX_VTXFMT0, N_INDICES);
         for (u8 i = 0; i < N_INDICES; i++) {
-            unsigned int index = IndicesKirbyFINAL[j][i];
-            const auto& vertex = VerticesKirbyFINAL[j][index];
+            unsigned int index = IndicesKirbyFINAL[bodyPart][i];
+            const auto& vertex = VerticesKirbyFINAL[bodyPart][index];
             
             FVec3 finalPosition = vertex.Position;
         
@@ -659,21 +689,12 @@ static void drawKirbyForDisplayListInside() {
 #ifndef OPTIMIZATION_NO_LIGHTNING_DATA
             GX_Normal3f32(vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]);
 #endif
-            switch (j) {
-            case 0: //GX_TexCoord2u8(tileTexCoordsTriangle[textureIndex][0] + (faceIndex == 4 ? frameToUse : 7),  tileTexCoordsTriangle[textureIndex][1] + 4);
-                // if(faceIndex == 4) GX_TexCoord1x8(textureIndex + 6);
-                // else GX_TexCoord1x8(textureIndex);
-                    GX_TexCoord1x8(textureIndex + (faceIndex == 4) * 6);
-                break;
-            case 1: GX_Color4u8(255, 171, 224, 255);
-                break;
-            case 2: GX_Color4u8(255, 171, 224, 255);
-                break;
-            case 3: GX_Color4u8(204, 0, 21, 255);
-                break;
-            case 4: GX_Color4u8(204, 0, 21, 255);
-                break;
-            default: ;
+
+            //const u8 KIRBY_ID_BASE = 20;
+            switch (bodyPart) {
+                case 0: GX_TexCoord1x8(textureIndex + (faceIndex == 4) * 6);    //FACE
+                    break;
+                default: GX_Color1x8(bodyPart - 1); // Part 1,2,3 and 4
             }
         }
         GX_End();
@@ -689,19 +710,27 @@ static void drawKirbyForDisplayList(Mtx& modelToFill, u8 offset) {
     }
     //GX_ClearVtxDesc();
 
-    
-    GX_SetArray(GX_POSMTXARRAY , MatricesInGC, 1 * sizeof(Mtx));
+    // ===========  ARRAY: BONES =========== //
+    GX_SetArray(GX_POSMTXARRAY, MatricesInGC, 1 * sizeof(Mtx));
     DCFlushRange(MatricesInGC, 3 * sizeof(Mtx));
     GX_InvVtxCache();
-    
-    GX_SetArray(GX_VA_TEX0, kirbyTexCoords, 2 * sizeof(u8));
-    DCFlushRange(kirbyTexCoords, 24 * sizeof(u8));
+
+    // ===========  ARRAY: COLOR =========== //
+    GX_SetArray(GX_VA_CLR0, kirbyClr, sizeof(kirbyClr[0]));  //stride = 4 bytes
+    DCFlushRange(kirbyClr, sizeof(kirbyClr));
     GX_InvVtxCache();
-    
+
+    // ============  ARRAY: UVs ============ //
+    GX_SetArray(GX_VA_TEX0, kirbyTexCoords, 2 * sizeof(u8)); // stride = 2 bytes
+    DCFlushRange(kirbyTexCoords,  sizeof(kirbyTexCoords));
+    GX_InvVtxCache();
+
+    // Because 3 bones...
     GX_LoadPosMtxIdx(0, GX_PNMTX0);
     GX_LoadPosMtxIdx(1, GX_PNMTX1);
     GX_LoadPosMtxIdx(2, GX_PNMTX2);
 
+    //CALL THE DISPLAY LIST:
     GX_CallDispList(displayList, displayListSize);
     
     //free(MatricesInGC);
@@ -769,11 +798,15 @@ static void drawKirbyDirect(Mtx& modelToFill) {
 #endif
 
 static void drawKirby(Mtx& modelToFill, u8 offset) {
+    GX_SetChanMatColor(GX_ALPHA0, KIRBY_BODY_COLOR_ALPHA); // FOR OUTLINE ID
+
 #ifdef KIRBY_IN_DISPLAY_LIST
     drawKirbyForDisplayList(modelToFill, offset);
 #else
     drawKirbyDirect(modelToFill);
 #endif
+
+    GX_SetChanMatColor(GX_ALPHA0, WHITE);          // RESET OUTLINE ID
 }
 
 static void initKirby() {

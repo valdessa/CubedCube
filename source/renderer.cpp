@@ -26,15 +26,19 @@ u32 currentFrameBuffer = 0;
 void* gpFifo = nullptr;
 constexpr U32 DEFAULT_FIFO_SIZE (256 * 1024); /**< GX fifo buffer size. */
 
-static int gDisplayWidth = 0;
-static int gDisplayHeight = 0;
+static u16 gDisplayWidth = 0;
+static u16 gDisplayHeight = 0;
 static Mtx                 GXmodelView2D;
+
+#define SCREEN_ZNEAR    0.0f        // near plane Z in screen coordinates
+#define SCREEN_ZFAR     1.0f        // far  plane Z in screen coordinates
 
 //Transform things:
 static guVector AxisX = {1.0f, 0.0f, 0.0f}; 
 static guVector AxisY = {0.0f, 1.0f, 0.0f}; 
 static guVector AxisZ = {0.0f, 0.0f, 1.0f}; 
 static Mtx      viewMatrix;
+static Mtx44 projectionMtx;
 
 static  guVector camPos, camUp, camLook;
 
@@ -96,7 +100,8 @@ int Renderer::InitializeGX() {
     }
     else {
         antialiased = false;
-        GX_SetPixelFmt(GX_PF_RGB8_Z24  , GX_ZC_LINEAR);  // Set 24 bit Z24
+        //GX_SetPixelFmt(GX_PF_RGB8_Z24  , GX_ZC_LINEAR);  // Set 24 bit Z24
+        GX_SetPixelFmt(GX_PF_RGBA6_Z24, GX_ZC_LINEAR);  // ← Changed: RGB8 → RGBA6
     }
     
     // Other GX setup
@@ -125,7 +130,7 @@ int Renderer::InitializeGX() {
     guOrtho(perspective, 0.0f, videoMode->efbHeight, 0.0f, videoMode->fbWidth, 0.0f, 1000.0f);
     GX_LoadProjectionMtx(perspective, GX_ORTHOGRAPHIC);
 
-    GX_SetViewport(0.0f, 0.0f, videoMode->fbWidth, videoMode->efbHeight, 0.0f, 1.0f);
+    GX_SetViewport(0.0f, 0.0f, videoMode->fbWidth, videoMode->efbHeight, SCREEN_ZNEAR, SCREEN_ZFAR);
     GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
     GX_SetAlphaUpdate(GX_TRUE);
     GX_SetAlphaCompare(GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0);
@@ -184,9 +189,178 @@ void Renderer::Exit() {
     }
 }
 
+// Static variables for outline
+static u16* alphaTexture = nullptr;
+static GXTexObj alphaTexObj;
+static bool outlineInitialized = false;
+static Mtx texMtxH, texMtxV;
+static Mtx      mtxUnit;
+void Renderer::InitOutline() {
+    if (outlineInitialized) return;
+    
+    // Allocate memory for the texture (ID map) -> more or less is like 0.5 MB...
+    alphaTexture = (u16*)memalign(32, gDisplayWidth * gDisplayHeight * sizeof(u16));
+    if (!alphaTexture) {
+        // Error: out of memory
+        return;
+    }
+    
+    // Configure the texture object
+    GX_InitTexObj(&alphaTexObj, alphaTexture, 
+                  gDisplayWidth, gDisplayHeight,
+                  GX_TF_I8,      // ← 8-bit format (for IDs)
+                  GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GX_InitTexObjLOD(&alphaTexObj, GX_NEAR, GX_NEAR, 
+                     0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    
+    // Matrix to offset 1 pixel horizontally
+    constexpr float outlineWith = 1.0f;
+    guMtxIdentity(texMtxH);
+    guMtxRowCol(texMtxH, 0, 3) = outlineWith / static_cast<f32>(gDisplayWidth);
+    
+    // Matrix to offset 1 pixel vertically
+    guMtxIdentity(texMtxV);
+    guMtxRowCol(texMtxV, 1, 3) = outlineWith / static_cast<f32>(gDisplayHeight);
+    
+    outlineInitialized = true;
+}
+
+void Renderer::DrawOutline(GXColor outlineColor) {
+    if (!outlineInitialized) return;
+
+    //Copy out eFB alpha plane as I8 texture format
+    {   // We create the "ID map" :D
+        GX_SetTexCopySrc(0, 0, gDisplayWidth, gDisplayHeight);
+        GX_SetTexCopyDst(gDisplayWidth, gDisplayHeight, GX_TF_A8, GX_FALSE);
+        GX_CopyTex(alphaTexture, GX_FALSE);  // ← Copy the alpha to the texture
+    }
+    // We wait until it finishes
+    {   
+        // Be sure texture is completely copied out
+        GX_PixModeSync();
+
+        // flush texture cache :0
+        GX_InvalidateTexAll();
+    }
+    
+    
+    // Load the ID map texture [TEXMAP1]
+    BindTexture(alphaTexObj, GX_TEXMAP1);
+    
+    // Configure TEV to detect edges
+    GX_SetNumTexGens(2);   // 2 texture coords: GX_TEXCOORD0 & GX_TEXCOORD1
+    GX_SetNumChans(0);        // No lighting
+    GX_SetNumTevStages(2);    // 2 TEV stages
+
+    // I need to reset texture coord scaling [0] (was scaled for block textures)
+    SetTextureCoordScaling(GX_TEXCOORD0, GX_DISABLE, 1, 1);
+
+    // TEV Stage 0: just gets texture lookup value
+    // Read current pixel ID (texcoord0)
+    GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP1, GX_COLORNULL);
+    GX_SetTevOp(GX_TEVSTAGE0, GX_REPLACE);
+    
+    // TEV Stage 1: does the subtract (in alpha; colors gets zero)
+    // clamping turned off (in alpha) to allow wrapped "negative" values
+    // Subtract neighbor pixel ID (texcoord1)
+    GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLORNULL);
+    //Outline Color
+    {
+        // USE FULL BLACK
+        //GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);   //FULL BLACK
+
+        // USE CUSTOM COLOR
+        GX_SetTevColor(GX_TEVREG1, outlineColor);   //LAST PARAMETER IS THIS REGISTER GX_TEVREG1 -> GX_CC_C1
+        GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C1); 
+        
+    }
+    GX_SetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    GX_SetTevAlphaIn(GX_TEVSTAGE1, GX_CA_TEXA, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+    GX_SetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_SUB, GX_TB_ZERO, GX_CS_SCALE_1, GX_FALSE, GX_TEVPREV);
+    
+    // Alpha compare: only draw outline if difference > 4
+    GX_SetAlphaCompare(GX_GREATER, ASFT(1), GX_AOP_AND, GX_LESS, 256-ASFT(1));
+    
+    // Always draw regardless of Z (always on top)
+    GX_SetZMode(GX_TRUE, GX_ALWAYS, GX_TRUE);
+    
+
+    // Load matrices (2D orthographic projection)
+    GX_SetCurrentMtx(GX_PNMTX0);
+    guMtxIdentity(mtxUnit);
+    GX_LoadPosMtxImm(mtxUnit, GX_PNMTX0);
+    
+    Mtx44 ortho;
+    guOrtho(ortho, 0, gDisplayHeight, 0, gDisplayWidth, SCREEN_ZNEAR, SCREEN_ZFAR);
+    GX_LoadProjectionMtx(ortho, GX_ORTHOGRAPHIC);
+    
+    GX_LoadTexMtxImm(mtxUnit, GX_TEXMTX0, GX_MTX2x4);
+    GX_LoadTexMtxImm(texMtxH, GX_TEXMTX1, GX_MTX2x4);    
+    GX_LoadTexMtxImm(texMtxV, GX_TEXMTX2, GX_MTX2x4);
+    
+    // Configure vertex descriptor
+    GX_ClearVtxDesc();
+    GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+    
+    f32 w = (f32)gDisplayWidth;
+    f32 h = (f32)gDisplayHeight;
+    f32 z = -0.5f * (SCREEN_ZNEAR + SCREEN_ZFAR);
+    
+    // ===== OUTLINE HORIZONTAL =====
+    GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0);
+    GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX1);
+    
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+        GX_Position3f32(0, 0, z);
+        GX_TexCoord2f32(0, 0);
+        GX_Position3f32(w, 0, z);
+        GX_TexCoord2f32(1, 0);
+        GX_Position3f32(w, h, z);
+        GX_TexCoord2f32(1, 1);
+        GX_Position3f32(0, h, z);
+        GX_TexCoord2f32(0, 1);
+    GX_End();
+    
+    // ===== OUTLINE VERTICAL =====
+    GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX2);
+    
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+        GX_Position3f32(0, 0, z);
+        GX_TexCoord2f32(0, 0);
+        GX_Position3f32(w, 0, z);
+        GX_TexCoord2f32(1, 0);
+        GX_Position3f32(w, h, z);
+        GX_TexCoord2f32(1, 1);
+        GX_Position3f32(0, h, z);
+        GX_TexCoord2f32(0, 1);
+    GX_End();
+    
+    // ===== RESTORE ALL TO DEFAULT =====
+    {
+        GX_SetNumChans(1);          // Color same as vertex color
+        GX_SetNumTexGens(1);        // One texture coordinate
+        GX_SetNumTevStages(1);      // One TEV stage
+
+        GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);     //MODULE = COLOR x TEXTURE
+        GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+        
+        // Restore depth mode
+        SetDepth(GX_TRUE, DEPTH_MODE::LEQUAL, GX_TRUE);
+
+        // Restore camera projection (was set to orthographic before) :p
+        GX_LoadProjectionMtx(projectionMtx, GX_PERSPECTIVE);
+    }
+}
+
+u16* Renderer::getAlphaTexture() {
+    return alphaTexture;
+}
+
 void Renderer::Set3DMode(const Camera& cam) {
-    Mtx44 projectionMtx;
-    //
     guLookAt(viewMatrix, &camPos, &camUp, &camLook);
     guPerspective(projectionMtx, cam.fov_, cam.aspectRatio_, cam.near_, cam.far_);
     GX_LoadProjectionMtx(projectionMtx, GX_PERSPECTIVE);
@@ -197,14 +371,6 @@ void Renderer::Set3DMode(const Camera& cam) {
 }
 
 void Renderer::Set2DMode() {
-    // Mtx44 projectionMtx;
-    // Mtx positionMtx;
-    //
-    // guOrtho(projectionMtx, 0, gDisplayHeight, 0, gDisplayWidth, 0.0, 1.0);
-    // GX_LoadProjectionMtx(projectionMtx, GX_ORTHOGRAPHIC);
-    // guMtxIdentity(positionMtx);
-    // GX_LoadPosMtxImm(positionMtx, GX_PNMTX0);
-    
     Mtx view;
     Mtx44 m;
 
@@ -360,8 +526,8 @@ void Renderer::ObjectView(f32 posx, f32 posy, f32 posz, f32 angx, f32 angy, f32 
     GX_LoadNrmMtxImm(modelViewMatrix, GX_PNMTX0);
 }
 
-void Renderer::SetTextureCoordScaling(U8 unit, U16 scaleX, U16 scaleY) {
-    GX_SetTexCoordScaleManually(unit, GX_TRUE, scaleX, scaleY); //GX_TEXCOORD0
+void Renderer::SetTextureCoordScaling(U8 unit, bool enable, U16 scaleX, U16 scaleY) {
+    GX_SetTexCoordScaleManually(unit, enable, scaleX, scaleY); //GX_TEXCOORD0
 }
 
 void Renderer::SetBackgroundColour(const u8 r, const u8 g, const u8 b, const u8 a) {
@@ -482,6 +648,22 @@ void Renderer::SetLightDiffuse(U8 ID, cFVec3& pos, float distattn, float brightn
     GX_SetNumChans(1);
     GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, lights, GX_DF_CLAMP, GX_AF_SPOT);
 }
+
+//==============================================================================
+// QUICK GUIDE: Configuration for drawing with Vertex Color vs Texture
+//==============================================================================
+//
+// ┌──────────────────────┬──────────────┬──────────────┬─────────────────────┐
+// │ Element              │ Vertex Color │ Texture      │ Texture + Color     │
+// ├──────────────────────┼──────────────┼──────────────┼─────────────────────┤
+// │ GX_VA_CLR0           │ GX_DIRECT    │ GX_NONE      │ GX_DIRECT           │
+// │ GX_VA_TEX0           │ GX_NONE      │ GX_DIRECT    │ GX_DIRECT           │
+// │ GX_SetChanCtrl       │ GX_SRC_VTX   │ GX_SRC_REG   │ GX_SRC_VTX          │
+// │   (matsrc)           │              │              │                     │
+// │ GX_SetNumTexGens     │ 0            │ 1            │ 1                   │
+// │ GX_SetTevOp          │ GX_PASSCLR   │ GX_REPLACE   │ GX_MODULATE         │
+// │ GX_LoadTexObj        │ NO           │ YES          │ YES                 │
+// └──────────────────────┴──────────────┴──────────────┴─────────────────────┘
 
 void Renderer::PrepareToRenderInVX0(bool pos, bool nrm, bool clr, bool tex, bool clearVtxDesc) {
     if(clearVtxDesc) GX_ClearVtxDesc();

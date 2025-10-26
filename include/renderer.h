@@ -16,10 +16,15 @@ namespace poyo {
 
         static void Exit();
 
+         
+        static void InitOutline();
+        static void DrawOutline(GXColor outlineColor = {0, 0, 0, 255});
+        static u16* getAlphaTexture();
+
         static void Set3DMode(const class Camera& cam);
         static void Set2DMode();
         
-        static void SetTextureCoordScaling(U8 unit, U16 scaleX, U16 scaleY);
+        static void SetTextureCoordScaling(U8 unit, bool enable, U16 scaleX, U16 scaleY);
         static void SetBackgroundColour(U8 r, U8 g, U8 b, U8 a);
 
         static void SetCameraSettings(cFVec3& position, cFVec3& up, cFVec3& look);

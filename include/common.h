@@ -57,6 +57,7 @@ inline int CHUNK_LOAD_RADIUS = 2;
 
 #define KIRBY_EASTER_EGG
 #define KIRBY_IN_DISPLAY_LIST
+#define KIRBY_WITH_OUTLINE 1
 #define KIRBY_CONTROLLED
 #define MAX_KIRBY 64
 
@@ -348,5 +349,10 @@ namespace poyo {
 // 14  -> U(0<->16383) S(-8192<->8191)
 // 15  -> U(0<->32767) S(-16384<->16383)
 // 16  -> U(0<->65535) S(-32768<->32767)
+
+#define ASFT(x)         ((x)<<2)    // ID step size ( 6bit alpha )
+#define GX_DEFAULT_BG {64, 64, 64, 255}
+#define BLACK {0, 0, 0, 0}
+#define WHITE {255, 255, 255, 255}
 
 #endif
