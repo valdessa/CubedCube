@@ -28,9 +28,11 @@ static ImGui_ImplGX_Data* ImGui_ImplGX_GetBackendData() {
     return ImGui::GetCurrentContext() ? (ImGui_ImplGX_Data*)ImGui::GetIO().BackendRendererUserData : nullptr;
 }
 
-// Convert linear RGBA8 pixels to GX tiled RGBA8 format
-// GX stores RGBA8 in 4x4 tiles: first 32 bytes = AR pairs, next 32 bytes = GB pairs
+// Convert ImGui RGBA32 pixels (ImU32 packed) to GX tiled RGBA8 format.
+// GX stores RGBA8 in 4x4 tiles: first 32 bytes = AR pairs, next 32 bytes = GB pairs.
+// Uses ImU32 reads + bit shifts so the extraction is endianness-safe (GameCube is big-endian).
 static void SwizzleRGBA8(const u8* src, u8* dst, int width, int height) {
+    const ImU32* pixels = (const ImU32*)src;
     for (int y = 0; y < height; y += 4) {
         for (int x = 0; x < width; x += 4) {
             // AR block (32 bytes: 4 rows x 4 cols x 2 bytes)
@@ -39,9 +41,9 @@ static void SwizzleRGBA8(const u8* src, u8* dst, int width, int height) {
                     int px = x + col;
                     int py = y + row;
                     if (px < width && py < height) {
-                        int srcIdx = (py * width + px) * 4;
-                        *dst++ = src[srcIdx + 3]; // A
-                        *dst++ = src[srcIdx + 0]; // R
+                        ImU32 p = pixels[py * width + px];
+                        *dst++ = (p >> IM_COL32_A_SHIFT) & 0xFF; // A
+                        *dst++ = (p >> IM_COL32_R_SHIFT) & 0xFF; // R
                     } else {
                         *dst++ = 0; // A
                         *dst++ = 0; // R
@@ -54,9 +56,9 @@ static void SwizzleRGBA8(const u8* src, u8* dst, int width, int height) {
                     int px = x + col;
                     int py = y + row;
                     if (px < width && py < height) {
-                        int srcIdx = (py * width + px) * 4;
-                        *dst++ = src[srcIdx + 1]; // G
-                        *dst++ = src[srcIdx + 2]; // B
+                        ImU32 p = pixels[py * width + px];
+                        *dst++ = (p >> IM_COL32_G_SHIFT) & 0xFF; // G
+                        *dst++ = (p >> IM_COL32_B_SHIFT) & 0xFF; // B
                     } else {
                         *dst++ = 0; // G
                         *dst++ = 0; // B
@@ -134,6 +136,12 @@ static void ImGui_ImplGX_SetupRenderState(ImDrawData* draw_data) {
     // Alpha: pass everything
     GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
     GX_SetZCompLoc(GX_TRUE);
+
+    // Prevent ImGui from writing to the EFB alpha channel.
+    // The outline system uses EFB alpha as an ID map for edge detection;
+    // if ImGui overwrites it, the outline produces incorrect depth writes
+    // that can occlude chunks on the next frame.
+    GX_SetAlphaUpdate(GX_FALSE);
 
     // 1 channel, vertex color, no lighting
     GX_SetNumChans(1);
@@ -246,16 +254,20 @@ void ImGui_ImplGX_RenderDrawData(ImDrawData* draw_data) {
                 const ImDrawVert& v = vtx_buffer[idx_buffer[idx_offset + i] + vtx_offset];
                 GX_Position2f32(v.pos.x, v.pos.y);
                 GX_Color4u8(
-                    (v.col >>  0) & 0xFF,  // R
-                    (v.col >>  8) & 0xFF,  // G
-                    (v.col >> 16) & 0xFF,  // B
-                    (v.col >> 24) & 0xFF   // A
+                    (v.col >> IM_COL32_R_SHIFT) & 0xFF,
+                    (v.col >> IM_COL32_G_SHIFT) & 0xFF,
+                    (v.col >> IM_COL32_B_SHIFT) & 0xFF,
+                    (v.col >> IM_COL32_A_SHIFT) & 0xFF
                 );
                 GX_TexCoord2f32(v.uv.x, v.uv.y);
             }
             GX_End();
         }
     }
+
+    // Restore state so it doesn't affect the next frame's scene rendering
+    GX_SetScissor(0, 0, fb_width, fb_height);
+    GX_SetAlphaUpdate(GX_TRUE);
 }
 
 void ImGui_ImplGX_UpdateTexture(ImTextureData* tex) {
@@ -281,6 +293,7 @@ void ImGui_ImplGX_UpdateTexture(ImTextureData* tex) {
                       aligned_w, aligned_h,
                       GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
         GX_InitTexObjFilterMode(&gx_tex->texObj, GX_LINEAR, GX_LINEAR);
+        GX_InvalidateTexAll();
 
         tex->SetTexID((ImTextureID)(intptr_t)gx_tex);
         tex->SetStatus(ImTextureStatus_OK);
