@@ -42,6 +42,10 @@ bool ImGui_ImplGCPad_Init() {
     // Enable gamepad navigation
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
 
+    // Draw a software cursor so the user can see where the virtual mouse is.
+    // Essential on GameCube since there's no hardware pointer.
+    io.MouseDrawCursor = true;
+
     return true;
 }
 

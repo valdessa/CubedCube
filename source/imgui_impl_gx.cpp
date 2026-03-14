@@ -135,7 +135,7 @@ static void ImGui_ImplGX_SetupRenderState(ImDrawData* draw_data) {
 
     // Alpha: pass everything
     GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
-    GX_SetZCompLoc(GX_TRUE);
+    //GX_SetZCompLoc(GX_TRUE);
 
     // Prevent ImGui from writing to the EFB alpha channel.
     // The outline system uses EFB alpha as an ID map for edge detection;
