@@ -351,6 +351,9 @@ void Renderer::DrawOutline(GXColor outlineColor) {
         // Restore depth mode
         SetDepth(GX_TRUE, DEPTH_MODE::LEQUAL, GX_TRUE);
 
+        // Restore Alpha Compare
+        GX_SetAlphaCompare(GX_GREATER, 0, GX_AOP_AND, GX_ALWAYS, 0);
+        
         // Restore camera projection (was set to orthographic before) :p
         GX_LoadProjectionMtx(projectionMtx, GX_PERSPECTIVE);
     }
@@ -358,6 +361,10 @@ void Renderer::DrawOutline(GXColor outlineColor) {
 
 u16* Renderer::getAlphaTexture() {
     return alphaTexture;
+}
+
+GXTexObj& Renderer::getAlphaTextureObj() {
+    return alphaTexObj;
 }
 
 void Renderer::Set3DMode(const Camera& cam) {
@@ -591,6 +598,30 @@ void Renderer::SetDepth(bool enable, DEPTH_MODE mode, bool update) {
         default: ;
     }
     GX_SetZMode(enable, LastDepthMode, update);
+}
+
+void Renderer::SetTevOperation(u8 stage, TEV_MODE mode) {
+    switch (mode) {
+        case TEV_MODE::MODULATE:
+            GX_SetTevOp(stage, GX_MODULATE);
+            break;
+            
+        case TEV_MODE::DECAL:
+            GX_SetTevOp(stage, GX_DECAL);
+            break;
+            
+        case TEV_MODE::BLEND:
+            GX_SetTevOp(stage, GX_BLEND);
+            break;
+            
+        case TEV_MODE::REPLACE:
+            GX_SetTevOp(stage, GX_REPLACE);
+            break;
+            
+        case TEV_MODE::PASSCLR:
+            GX_SetTevOp(stage, GX_PASSCLR);
+            break;
+    }
 }
 
 void Renderer::EnableFog() {
@@ -914,6 +945,123 @@ void Renderer::RenderSphere(f32 r, int lats, int longs, bool filled, u32 col) {
     }
 }
 
+void Renderer::DrawTextureDebug(GXTexObj& texObj, f32 x, f32 y, f32 width, f32 height) {
+    Mtx modelMtx;
+    Mtx44 orthoMtx;
+    // === STEP 1: Setup Screen Space Projection ===
+    GX_SetViewport(0.0f, 0.0f, (f32)gDisplayWidth, (f32)gDisplayHeight, 0.0f, 1.0f);
+    
+    guOrtho(orthoMtx, 
+            0.0f, (f32)gDisplayHeight,  // Top, Bottom
+            0.0f, (f32)gDisplayWidth,   // Left, Right  
+            0.0f, -GX_MAX_Z24);         // Near, Far
+    
+    GX_LoadProjectionMtx(orthoMtx, GX_ORTHOGRAPHIC);
+    
+    guMtxIdentity(modelMtx);
+    GX_LoadPosMtxImm(modelMtx, GX_PNMTX0);
+
+    // === STEP 1.25: Disable depth test ===
+    GX_SetZMode(GX_TRUE, GX_ALWAYS, GX_TRUE);
+
+    // === STEP 1.5: DRAW BACKGROUND FRAME ===
+    {
+        GX_SetNumTevStages(1);
+        GX_SetNumTexGens(0);
+        GX_SetNumChans(1);
+        SetTevOperation(GX_TEVSTAGE0, TEV_MODE::PASSCLR);
+        GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        
+        GX_ClearVtxDesc();
+        GX_SetVtxDesc(GX_VA_POS,  GX_DIRECT);
+        GX_SetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+        
+        GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+        GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+  
+        
+        // Draw background frame (slightly larger than the texture)
+        f32 padding = 4.0f;  // Frame thickness
+        f32 x0 = x - padding;
+        f32 y0 = y - padding;
+        f32 x1 = x + width + padding;
+        f32 y1 = y + height + padding;
+        
+        GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+            // Top-left
+            GX_Position3f32(x0, y0, -1.0f);
+            GX_Color4u8(64, 64, 64, 255);  // Dark gray frame
+            
+            // Top-right
+            GX_Position3f32(x1, y0, -1.0f);
+            GX_Color4u8(64, 64, 64, 255);
+            
+            // Bottom-right
+            GX_Position3f32(x1, y1, -1.0f);
+            GX_Color4u8(64, 64, 64, 255);
+            
+            // Bottom-left
+            GX_Position3f32(x0, y1, -1.0f);
+            GX_Color4u8(64, 64, 64, 255);
+        GX_End();
+    }
+    
+    // === STEP 2: Setup TEV to display texture ===
+    GX_SetNumChans(1);
+    GX_SetNumTexGens(1);
+    GX_SetNumTevStages(1);
+    
+    GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+    GX_LoadTexObj(&texObj, GX_TEXMAP1); 
+    
+    GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP1, GX_COLOR0A0);
+
+    // === STEP 3: Setup vertex TevOp ===
+    SetTevOperation(GX_TEVSTAGE0, TEV_MODE::MODULATE); //DECAL // Working better before: MODULATE
+    
+    // === STEP 4: Setup vertex format ===
+    GX_ClearVtxDesc();
+    GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
+    //GX_SetVtxDesc(GX_VA_CLR0, GX_DIRECT);
+    GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+    
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+    //GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
+    GX_SetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+    
+    // === STEP 5: Draw textured quad ===
+    f32 x0 = x;
+    f32 y0 = y;
+    f32 x1 = x + width;
+    f32 y1 = y + height;
+    f32 z = 0.0f;
+    
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+        GX_Position3f32(x0, y0, z);
+        GX_TexCoord2f32(0.0f, 0.0f);
+        //GX_Color4u8( 0, 0, 0, 255 );
+        
+        GX_Position3f32(x1, y0, z);
+        GX_TexCoord2f32(1.0f, 0.0f);
+        //GX_Color4u8( 128, 0, 0, 255 );
+        
+        GX_Position3f32(x1, y1, z);
+        GX_TexCoord2f32(1.0f, 1.0f);
+        //GX_Color4u8( 128, 128, 0, 255 );
+        
+        GX_Position3f32(x0, y1, z);
+        GX_TexCoord2f32(0.0f, 1.0f);
+        //GX_Color4u8( 0, 128, 0, 255 );
+    GX_End();
+    
+    // === STEP 6: Restore default state ===
+    GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+    SetTevOperation(GX_TEVSTAGE0, TEV_MODE::MODULATE);
+    GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+    // Restore camera projection (was set to orthographic before) :p
+    GX_LoadProjectionMtx(projectionMtx, GX_PERSPECTIVE);
+}
+
 void Renderer::CallDisplayList(void* list, U32 size) {
     nDrawCalls++;
     GX_CallDispList(list, size);
@@ -929,7 +1077,7 @@ void Renderer::RenderGX(bool VSYNC) {
     
     SetDepth(GX_TRUE, DEPTH_MODE::LEQUAL, GX_TRUE);
     GX_SetColorUpdate(GX_TRUE);
-    
+
     GX_CopyDisp      (frameBuffers[currentFrameBuffer], GX_TRUE);
     
     GX_SetDrawDone();
