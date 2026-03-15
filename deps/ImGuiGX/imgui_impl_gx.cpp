@@ -1,8 +1,10 @@
-// imgui_impl_gx.cpp
-// ImGui Backend for Nintendo GameCube GX (fixed-function pipeline)
-// Based on imgui_impl_opengl2.cpp
-
-#ifdef IMGUI_ENABLED
+//===============================================================================
+// name: imgui_impl_gx.cpp
+// date: 15/03/2026
+// auth: Sebastián Valdés
+// desc: ImGui Backend for Nintendo GameCube GX (fixed-function pipeline)
+// ref:  Based on imgui_impl_opengl2
+//===============================================================================
 
 #include "imgui_impl_gx.h"
 #include <ogc/gx.h>
@@ -85,7 +87,7 @@ bool ImGui_ImplGX_Init() {
     io.BackendRendererName = "imgui_impl_gx";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
 
-    // Setup GX_VTXFMT3 for ImGui rendering
+    // Setup GX_VTXFMT3 for ImGui rendering, because yes :3
     GX_SetVtxAttrFmt(GX_VTXFMT3, GX_VA_POS,  GX_POS_XY,   GX_F32,   0);
     GX_SetVtxAttrFmt(GX_VTXFMT3, GX_VA_CLR0, GX_CLR_RGBA,  GX_RGBA8, 0);
     GX_SetVtxAttrFmt(GX_VTXFMT3, GX_VA_TEX0, GX_TEX_ST,    GX_F32,   0);
@@ -136,12 +138,12 @@ static void ImGui_ImplGX_SetupRenderState(ImDrawData* draw_data) {
 
     // Alpha: pass everything
     GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
-    //GX_SetZCompLoc(GX_TRUE);
+
+    // Do NOT set GX_SetZCompLoc(GX_TRUE) here — it causes depth to be written
+    // BEFORE alpha test, which can conflict with outline/edge detection systems
+    // that rely on the EFB alpha channel as an ID map.
 
     // Prevent ImGui from writing to the EFB alpha channel.
-    // The outline system uses EFB alpha as an ID map for edge detection;
-    // if ImGui overwrites it, the outline produces incorrect depth writes
-    // that can occlude chunks on the next frame.
     GX_SetAlphaUpdate(GX_FALSE);
 
     // 1 channel, vertex color, no lighting
@@ -266,7 +268,7 @@ void ImGui_ImplGX_RenderDrawData(ImDrawData* draw_data) {
         }
     }
 
-    // Restore state so it doesn't affect the next frame's scene rendering
+    // Restore alpha update state
     GX_SetScissor(0, 0, fb_width, fb_height);
     GX_SetAlphaUpdate(GX_TRUE);
 }
@@ -334,7 +336,7 @@ ImTextureID ImGui_ImplGX_WrapTexture(GXTexObj* texObj, int width, int height) {
     memcpy(&gx_tex->texObj, texObj, sizeof(GXTexObj));
     gx_tex->width  = width;
     gx_tex->height = height;
-    gx_tex->data   = nullptr;   // we don't own the pixel data
+    gx_tex->data   = nullptr;   // we dont own the pixel data
     gx_tex->owned  = false;
     return (ImTextureID)(intptr_t)gx_tex;
 }
@@ -346,5 +348,3 @@ void ImGui_ImplGX_DestroyTexture(ImTextureID texID) {
         free(gx_tex);
     }
 }
-
-#endif // IMGUI_ENABLED

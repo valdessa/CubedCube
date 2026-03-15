@@ -22,8 +22,16 @@ TARGET		:=	CubedCube
 BUILD		:=	bin
 SOURCES		:=	source
 DATA		:=	data
-TEXTURES	:=	textures 
+TEXTURES	:=	textures
 INCLUDES	:=  include deps/glm deps/ deps/fmt
+
+#---------------------------------------------------------------------------------
+# ImGui integration (set to 0 to disable)
+#---------------------------------------------------------------------------------
+IMGUI_ENABLED = 1
+ifeq ($(IMGUI_ENABLED), 1)
+    INCLUDES += deps/ImGuiGX/imgui deps/ImGuiGX
+endif
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -32,6 +40,9 @@ INCLUDES	:=  include deps/glm deps/ deps/fmt
 #CFLAGS = -g -O0 -DDEBUG -Wall -Wextra -Wpedantic $(MACHDEP) $(INCLUDE) #debug
 #CFLAGS = -O3 -flto -DNDEBUG -s $(MACHDEP) $(INCLUDE)
 CFLAGS	= -g -O2 -Wall -Wno-unused-value -Wno-switch -Wno-unused-function $(MACHDEP) $(INCLUDE)
+ifeq ($(IMGUI_ENABLED), 1)
+    CFLAGS += -DIMGUI_ENABLED 
+endif
 
 CXXFLAGS	=	$(CFLAGS) #CXXFLAGS	= -std=c++20 $(CFLAGS)  # Agrega -std=c++20 para C++20
 
@@ -117,8 +128,11 @@ $(info $(TARGET))
 #---------------------------------------------------------------------------------
 LIBS	:= -lgrrlib -lpngu `$(PREFIX)pkg-config freetype2 libpng libjpeg --libs` -lfat
 #LIBS	+= -lmodplay -laesnd
+ifeq ($(IMGUI_ENABLED), 1)
+    LIBS += -limgui_gcn
+endif
 LIBS	+= -logc -lm
-LIBS    += -lfmt  # Especifica la ruta completa
+LIBS    += -lfmt
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -181,7 +195,7 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
 #---------------------------------------------------------------------------------
 # build a list of library paths
 #---------------------------------------------------------------------------------
-export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib) -L$(CURDIR)/deps/ImGuiGX
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 .PHONY: $(BUILD) clean

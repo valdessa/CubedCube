@@ -435,7 +435,7 @@ int main(int argc, char **argv) {
     // ImFontConfig fontCfg;
     // fontCfg.SizePixels = 10.0f;  // default is 13.0f — try 10 or 11
     // io.Fonts->AddFontDefault(&fontCfg);
-    ImGui_ImplGCPad_Init();
+    ImGui_ImplGCPad_Init(Renderer::ScreenWidth(), Renderer::ScreenHeight());
     ImGui_ImplGX_Init();
     ImTextureID blocksAtlasImGui = ImGui_ImplGX_WrapTexture(&blocksTexture, 128, 128);
 #endif

@@ -48,7 +48,7 @@ project "Cubed Cube"
     -- Definir las propiedades necesarias para NMake
     buildoutputs { "../bin/%{prj.name}/%{cfg.longname}/*" }  -- Ajusta seg�n tu salida esperada
 
- 	files { "../include/**.h", "../source/**.cpp" }
+ 	files { "../include/**.h", "../source/**.cpp", "../deps/ImGuiGX/**.h", "../deps/ImGuiGX/**.cpp" }
 
     targetdir ("../bin/%{prj.name}/%{cfg.longname}")
  	objdir ("../bin/obj/%{prj.name}/%{cfg.longname}")
@@ -61,10 +61,13 @@ project "Cubed Cube"
         "../deps/glm",
         "../deps/GRRLIB",
         "../deps/libogc",
+        "../deps/ImGuiGX/imgui",
+        "../deps/ImGuiGX"
     }
-    
+
     libdirs {
         "../deps/GRRLIB/",
+        "../deps/ImGuiGX/",
     }
 
     -- Link libs based on configuration
