@@ -14,9 +14,10 @@
 // GX texture wrapper
 struct GXImGuiTexture {
     GXTexObj    texObj;
-    void*       data;       // swizzled RGBA8 data (32-byte aligned)
+    void*       data;       // swizzled RGBA8 data (32-byte aligned), nullptr if borrowed
     int         width;
     int         height;
+    bool        owned;      // true = we allocated data (ImGui font atlas), false = borrowed (user GXTexObj)
 };
 
 // Backend data
@@ -282,6 +283,7 @@ void ImGui_ImplGX_UpdateTexture(ImTextureData* tex) {
         gx_tex->width  = tex->Width;
         gx_tex->height = tex->Height;
         gx_tex->data   = memalign(32, data_size);
+        gx_tex->owned  = true;
 
         // Swizzle RGBA8 to GX tiled format
         const u8* pixels = (const u8*)tex->GetPixels();
@@ -318,11 +320,30 @@ void ImGui_ImplGX_UpdateTexture(ImTextureData* tex) {
     else if (tex->Status == ImTextureStatus_WantDestroy) {
         GXImGuiTexture* gx_tex = (GXImGuiTexture*)(intptr_t)tex->TexID;
         if (gx_tex) {
-            if (gx_tex->data) free(gx_tex->data);
+            if (gx_tex->owned && gx_tex->data) free(gx_tex->data);
             free(gx_tex);
         }
         tex->SetTexID(ImTextureID_Invalid);
         tex->SetStatus(ImTextureStatus_Destroyed);
+    }
+}
+
+ImTextureID ImGui_ImplGX_WrapTexture(GXTexObj* texObj, int width, int height) {
+    GXImGuiTexture* gx_tex = (GXImGuiTexture*)memalign(32, sizeof(GXImGuiTexture));
+    memset(gx_tex, 0, sizeof(GXImGuiTexture));
+    memcpy(&gx_tex->texObj, texObj, sizeof(GXTexObj));
+    gx_tex->width  = width;
+    gx_tex->height = height;
+    gx_tex->data   = nullptr;   // we don't own the pixel data
+    gx_tex->owned  = false;
+    return (ImTextureID)(intptr_t)gx_tex;
+}
+
+void ImGui_ImplGX_DestroyTexture(ImTextureID texID) {
+    GXImGuiTexture* gx_tex = (GXImGuiTexture*)(intptr_t)texID;
+    if (gx_tex) {
+        // Never free data for borrowed textures
+        free(gx_tex);
     }
 }
 
