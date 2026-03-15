@@ -43,7 +43,6 @@ inline int CHUNK_LOAD_RADIUS = 2;
      #define CHUNK_RENDER_MODE 2
 #endif
 
-
 #define OPTIMIZATION_FRUSTUM_CULLING
 ///-----
 #define TO_STRING(x) #x
@@ -60,6 +59,10 @@ inline int CHUNK_LOAD_RADIUS = 2;
 #define KIRBY_WITH_OUTLINE 1
 #define KIRBY_CONTROLLED
 #define MAX_KIRBY 64
+
+#ifndef IMGUI_ENABLED
+    #define IMGUI_ENABLED
+#endif
 
 enum class FileFormat {
     TXT,

@@ -16,7 +16,7 @@ namespace poyo {
 		Camera(Camera&&) = delete;
 		Camera& operator=(Camera&&) = delete;
 
-		void updateCamera(float deltaTime);
+		void updateCamera(float deltaTime, bool blockInput = false);
 
 		void setPosition(cFVec3& pos);
 		void setSpeed(cfloat& speed);

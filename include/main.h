@@ -43,7 +43,21 @@ inline bool updateInput(Options& options, Camera& cam) {
 
     // If [START/PAUSE] was pressed on the first GameCube controller, break out of the loop
     if(PAD_ButtonsDown(0) & PAD_BUTTON_START) return true;
-    if(PAD_ButtonsDown(0) & PAD_TRIGGER_Z) cam.setPosition(FVec3(0));
+
+#ifdef IMGUI_ENABLED
+    // Y = toggle ImGui visibility, X = toggle ImGui input mode (cursor vs camera)
+    // These always work regardless of imguiMode
+    if(PAD_ButtonsDown(0) & PAD_BUTTON_Y) {
+        options.showImGui = !options.showImGui;
+        if(!options.showImGui) options.imguiMode = false; // Reset cursor mode when hiding ImGui
+    }
+    if(PAD_ButtonsDown(0) & PAD_BUTTON_X) options.imguiMode = !options.imguiMode;
+
+    // When ImGui has input control, block game buttons so they don't
+    // trigger game actions (e.g. A dragging a window shouldn't also change chunk mode)
+    if(!options.imguiMode) {
+#endif
+    if(PAD_ButtonsDown(0) & PAD_BUTTON_MENU) cam.setPosition(FVec3(0));
     if(PAD_ButtonsDown(0) & PAD_BUTTON_UP) options.debugUI = !options.debugUI;;
     if(PAD_ButtonsDown(0) & PAD_BUTTON_RIGHT) options.boundingBox = !options.boundingBox;;
 #ifndef OPTIMIZATION_NO_LIGHTNING_DATA
@@ -59,10 +73,13 @@ inline bool updateInput(Options& options, Camera& cam) {
     if(PAD_ButtonsDown(0) & PAD_BUTTON_A) {
         int nextMode = (static_cast<int>(options.chunkDrawMode) + 1) % static_cast<int>(RenderChunkMode::COUNT);
         options.chunkDrawMode = static_cast<RenderChunkMode>(nextMode);
-        //options.chunksAround = !options.chunksAround;
     }
-    if(PAD_ButtonsDown(0) & PAD_TRIGGER_R) cam.setSpeed(CameraSpeed * 5.0f);
-    if(PAD_ButtonsUp(0) & PAD_TRIGGER_R) cam.setSpeed(CameraSpeed);
+    // Sprint: hold Z to go faster
+    if(PAD_ButtonsHeld(0) & PAD_TRIGGER_Z) cam.setSpeed(CameraSpeed * 5.0f);
+    else cam.setSpeed(CameraSpeed);
+#ifdef IMGUI_ENABLED
+    }
+#endif
 
     return false;
 }

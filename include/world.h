@@ -5,6 +5,22 @@
 
 #include <ogc/gu.h>
 
+namespace std {
+    // Custom hash function for std::pair<short, short>
+    template<>
+    struct hash<std::pair<short, short>> {
+        // Combines the hashes of both elements in the pair
+        std::size_t operator()(const std::pair<short, short>& p) const noexcept {
+            // Hash each element of the pair
+            std::size_t h1 = std::hash<short>{}(p.first);
+            std::size_t h2 = std::hash<short>{}(p.second);
+
+            // Combine the two hashes using XOR and bit-shifting
+            return h1 ^ (h2 << 1); // Combined hash value
+        }
+    };
+}
+
 namespace poyo {
     class Chunk;
     struct Frustum;

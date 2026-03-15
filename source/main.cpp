@@ -34,6 +34,12 @@ GRRLIB (GX Version)
 #include <world.h>
 #include <text_renderer.h>
 
+#ifdef IMGUI_ENABLED
+#include "imgui.h"
+#include "imgui_impl_gx.h"
+#include "imgui_impl_gcpad.h"
+#endif
+
 #include <fstream>
 
 using namespace poyo;
@@ -59,6 +65,10 @@ struct Options {
     bool helper = false;
     RenderChunkMode chunkDrawMode = RenderChunkMode::DEFAULT;
     int ChunkLoadRadius = CHUNK_LOAD_RADIUS;
+#ifdef IMGUI_ENABLED
+    bool showImGui = false;
+    bool imguiMode = false;  // true = stick controls ImGui cursor
+#endif
 #ifdef ENABLE_AUTOMATIC_CAMERA
     bool isInterpolating = false; // Flag to track if interpolation is running
     float t = 0.0f; // Interpolation factor
@@ -416,6 +426,20 @@ int main(int argc, char **argv) {
 
     Renderer::Initialize();
     
+#ifdef IMGUI_ENABLED
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+    //ImGui::SetWindowFontScale(0.5f);
+    // ImGuiIO& io = ImGui::GetIO();
+    // ImFontConfig fontCfg;
+    // fontCfg.SizePixels = 10.0f;  // default is 13.0f — try 10 or 11
+    // io.Fonts->AddFontDefault(&fontCfg);
+    ImGui_ImplGCPad_Init();
+    ImGui_ImplGX_Init();
+    ImTextureID blocksAtlasImGui = ImGui_ImplGX_WrapTexture(&blocksTexture, 128, 128);
+#endif
+
     TextRenderer text;
     Camera currentCam(FVec3{0.0f, 20.0f, 8.0f}, -20, -90, CameraSpeed);
 
@@ -450,6 +474,12 @@ int main(int argc, char **argv) {
         Renderer::InitOutline();
     #endif  // OUTLINE
 
+#endif
+
+#if defined(IMGUI_ENABLED) && defined(KIRBY_EASTER_EGG) && KIRBY_WITH_OUTLINE
+    ImTextureID alphaTexImGui = ImGui_ImplGX_WrapTexture(
+        &Renderer::getAlphaTextureObj(),
+        Renderer::ScreenWidth(), Renderer::ScreenHeight());
 #endif
 
 #ifdef ENABLE_MEASUREMENTS
@@ -523,7 +553,7 @@ int main(int argc, char **argv) {
     #endif
 #endif
         
-        currentCam.updateCamera(deltaTime); //deltaTime
+        currentCam.updateCamera(deltaTime, options.imguiMode); //deltaTime
 #ifdef OPTIMIZATION_FRUSTUM_CULLING
         updateFrustum(currentCam);
 #endif
@@ -584,6 +614,19 @@ int main(int argc, char **argv) {
         u8 b = (u8)(128.0f + 127.0f * sin(rainbowTime * 2.0f + 4.1888f)); // +240°
 
         Renderer::DrawOutline({r, g, b, 255});
+        {
+            // Top-right corner: 128x128 pixels
+            // f32 screenWidth = (f32)Renderer::ScreenWidth();
+            // f32 screenHeight = (f32)Renderer::ScreenHeight();
+            // f32 debugSize = 128.0f;
+            // Renderer::DrawTextureDebug(
+            //  Renderer::getAlphaTextureObj(),
+            //      screenWidth - debugSize - 10,  // X (10px from right)
+            //      screenHeight - debugSize - 10,                             // Y (10px from top)
+            //      debugSize,                      // Width
+            //      debugSize                       // Height
+            //  );
+        }
     #endif // OUTLINE
 #endif
         
@@ -738,7 +781,122 @@ int main(int argc, char **argv) {
 
 #endif
         
-        //GRRLIB_PrintfTTF(50, 50, myFont, "MINECRAFT", 16, 0x000000FF);
+#ifdef IMGUI_ENABLED
+        if(options.showImGui) {
+            ImGui_ImplGX_NewFrame();
+            ImGui_ImplGCPad_NewFrame(deltaTime, options.imguiMode);
+            ImGui::NewFrame();
+
+            // Debug/Profiler window
+            float screenW = (float)Renderer::ScreenWidth();
+            float screenH = (float)Renderer::ScreenHeight();
+            float margin = screenH * 0.020f;
+            ImGui::SetNextWindowSizeConstraints(
+                ImVec2(0, 0),
+                ImVec2(screenW, screenH - margin * 2.0f));
+            static bool firstFrame = true;
+            if(firstFrame) {
+                ImGui::SetNextWindowPos(ImVec2(screenW * 0.990f, margin), ImGuiCond_Once, ImVec2(1.0f, 0.0f));
+                firstFrame = false;
+            }
+            ImGui::Begin("Cubed Cube Debug Info", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            // ImGui::SetWindowFontScale(0.9f);
+            // -- Timing --
+            ImGui::Text("FPS: %.1f dt: %.4fs", deltaTime > 0 ? 1.0f / deltaTime : 0.0f, deltaTime);
+            ImGui::SameLine(); ImGui::Text("Draw: %.3f ms", Tick::TickToMsfloat(drawTicks));
+
+            // -- Rendering --
+            ImGui::Separator();
+            ImGui::Text("Draw Calls: %u Chunks: %u/%u",
+                Renderer::DrawCalls(),chunksDrawn, currentWorld.NChunks());
+            // ImGui::Text("Blocks: %llu  Faces: %llu  Trees: %u",
+            //     currentWorld.validBlocks_, currentWorld.validFaces_, currentWorld.nTrees_);
+            ImGui::Text("Blocks: %llu  Faces: %u/%llu",
+                currentWorld.validBlocks_,  Renderer::FacesDrawn(), currentWorld.validFaces_);
+#ifdef KIRBY_EASTER_EGG
+            //ImGui::SameLine(); ImGui::Text(" Kirby: %u", currentWorld.NKirbys);
+#endif
+            static const char* chunkModeNames[] = { "Default", "Around",
+#ifdef OPTIMIZATION_FRUSTUM_CULLING
+                "Frustum",
+#endif
+            };
+            ImGui::Text("Mode:%s  BBox:%s  Light:%s",
+                chunkModeNames[static_cast<int>(options.chunkDrawMode)],
+                options.boundingBox ? "ON" : "OFF",
+#ifndef OPTIMIZATION_NO_LIGHTNING_DATA
+                options.lightning ? "ON" : "OFF"
+#else
+                "--"
+#endif
+            );
+
+            // -- Camera --
+            ImGui::Separator();
+            ImGui::Text("Cam: %.1f, %.1f, %.1f", camPos.x, camPos.y, camPos.z);
+            ImGui::Text("Pitch: %.2f  Yaw: %.2f", currentCam.getPitch(), currentCam.getYaw());
+
+            // -- Memory --
+            ImGui::Separator();
+            ImGui::Text("Sys: %.0fKB  Voxel: %.0fKB",
+                convertBytesToKilobytes(MemoryUsedBySystem),
+                convertBytesToKilobytes(MemoryUsedByVoxel));
+            ImGui::Text("Total: %.0fKB / %.0fKB free",
+                convertBytesToKilobytes(Memory::getTotalMemoryUsed()),
+                convertBytesToKilobytes(Memory::getTotalMemoryFree()));
+
+            // -- Video --
+            ImGui::Separator();
+            {
+                static const char* videoModeNames[] = {"Interlace", "Non-Interlace", "Progressive", "Error"};
+                ImGui::Text("%dx%d %s VSync:%s AA:%s",
+                    Renderer::ScreenWidth(), Renderer::ScreenHeight(),
+                    videoModeNames[static_cast<int>(Renderer::VideoMode())],
+                    options.VSYNC ? "ON" : "OFF",
+                    Renderer::isAntialiased() ? "ON" : "OFF");
+            }
+            ImGui::SeparatorText("Block Atlas");
+            {
+                float avail = ImGui::GetContentRegionAvail().x;
+                float w = avail * 0.9f;
+                float offset = (avail - w) * 0.5f;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset);
+                ImGui::Image(blocksAtlasImGui, ImVec2(w, w),
+                    ImVec2(0,0), ImVec2(1,1),          // UVs
+                    ImVec4(1,1,1,1),                    // tint (white)
+                    ImVec4(0.5f, 0.5f, 0.5f, 1.0f));   // border (gray)
+            }
+// #if defined(KIRBY_EASTER_EGG) && KIRBY_WITH_OUTLINE
+//             {
+//                 ImGui::SeparatorText("Alpha / Outline ID Map");
+//                 float w = ImGui::GetContentRegionAvail().x;
+//                 float aspect = (float)Renderer::ScreenHeight() / (float)Renderer::ScreenWidth();
+//                 ImGui::Image(alphaTexImGui, ImVec2(w, w * aspect));
+//             }
+//
+// #endif
+            
+            // -- Controls --
+            // ImGui::Separator();
+            // ImGui::Text("Y=ImGui  X=Cursor [%s]", options.imguiMode ? "ON" : "OFF");
+            // if(options.imguiMode) {
+            //     ImVec2 mousePos = ImGui::GetMousePos();
+            //     ImGui::SameLine(); ImGui::Text(" (%.0f,%.0f)", mousePos.x, mousePos.y);
+            // }
+            //
+            ImGui::End();
+
+            // Demo window (for testing the backend)
+            static bool showDemo = false;
+            if(ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp))
+                showDemo = !showDemo;
+            if(showDemo)
+                ImGui::ShowDemoWindow(&showDemo);
+
+            ImGui::Render();
+            ImGui_ImplGX_RenderDrawData(ImGui::GetDrawData());
+        }
+#endif
 
         frameTicks = frameTick.stopAndGetTick();
         frameTick.reset();
@@ -746,6 +904,16 @@ int main(int argc, char **argv) {
         // Renderizar todo a la pantalla
         Renderer::RenderGX(options.VSYNC); // Render the frame buffer to the TV
     }
+
+#ifdef IMGUI_ENABLED
+#if defined(KIRBY_EASTER_EGG) && KIRBY_WITH_OUTLINE
+    ImGui_ImplGX_DestroyTexture(alphaTexImGui);
+#endif
+    ImGui_ImplGX_DestroyTexture(blocksAtlasImGui);
+    ImGui_ImplGX_Shutdown();
+    ImGui_ImplGCPad_Shutdown();
+    ImGui::DestroyContext();
+#endif
 
 #ifdef KIRBY_IN_DISPLAY_LIST
     freeKirby();

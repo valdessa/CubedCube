@@ -29,42 +29,44 @@ Camera::Camera(cFVec3& position, cfloat& pitch, cfloat& yaw, cfloat speed) :
 
 Camera::~Camera() = default;
 
-void Camera::updateCamera(float deltaTime) {
-    // Read inputs from the left joystick (s8 type)
-    float joystickLeftX = static_cast<float>(PAD_StickX(0)) / 128.0f; // Normalize between -1 and 1
-    float joystickLeftY = static_cast<float>(PAD_StickY(0)) / 128.0f; // Normalize between -1 and 1
+void Camera::updateCamera(float deltaTime, bool blockInput) {
+    if (!blockInput) {
+        // Read inputs from the left joystick (s8 type)
+        float joystickLeftX = static_cast<float>(PAD_StickX(0)) / 128.0f; // Normalize between -1 and 1
+        float joystickLeftY = static_cast<float>(PAD_StickY(0)) / 128.0f; // Normalize between -1 and 1
 
-    // Update camera position based on left joystick movement
-    if (joystickLeftY > 0.1f) { // Move forward
-        position_ += forward_ * speed_ * deltaTime;
-    }
-    if (joystickLeftY < -0.1f) { // Move backward
-        position_ -= forward_ * speed_ * deltaTime;
-    }
-    if (joystickLeftX > 0.1f) { // Move right
-        position_ += right_ * speed_ * deltaTime;
-    }
-    if (joystickLeftX < -0.1f) { // Move left
-        position_ -= right_ * speed_ * deltaTime;
-    }
+        // Update camera position based on left joystick movement
+        if (joystickLeftY > 0.1f) { // Move forward
+            position_ += forward_ * speed_ * deltaTime;
+        }
+        if (joystickLeftY < -0.1f) { // Move backward
+            position_ -= forward_ * speed_ * deltaTime;
+        }
+        if (joystickLeftX > 0.1f) { // Move right
+            position_ += right_ * speed_ * deltaTime;
+        }
+        if (joystickLeftX < -0.1f) { // Move left
+            position_ -= right_ * speed_ * deltaTime;
+        }
 
-    if(PAD_ButtonsHeld(0) & PAD_BUTTON_Y) {
-        position_ += up_ * speed_ * deltaTime;
-    }
-    if(PAD_ButtonsHeld(0) & PAD_BUTTON_X) {
-        position_ -= up_ * speed_ * deltaTime;
-    }
+        if(PAD_ButtonsHeld(0) & PAD_TRIGGER_L) {
+            position_ += up_ * speed_ * deltaTime;
+        }
+        if(PAD_ButtonsHeld(0) & PAD_TRIGGER_R) {
+            position_ -= up_ * speed_ * deltaTime;
+        }
 
-    // Read inputs from the right joystick (s8 type) for rotation
-    float joystickRightX = static_cast<float>(PAD_SubStickX(0)) / 128.0f; // Normalize between -1 and 1
-    float joystickRightY = static_cast<float>(PAD_SubStickY(0)) / 128.0f; // Normalize between -1 and 1
+        // Read inputs from the right joystick (s8 type) for rotation
+        float joystickRightX = static_cast<float>(PAD_SubStickX(0)) / 128.0f; // Normalize between -1 and 1
+        float joystickRightY = static_cast<float>(PAD_SubStickY(0)) / 128.0f; // Normalize between -1 and 1
 
-    // Apply dead zones to the right joystick for better control
-    if (fabs(joystickRightX) > 0.1f) { // Check dead zone for right stick X-axis
-        yaw_ += joystickRightX * sensitivity_; // Rotate along the Y-axis
-    }
-    if (fabs(joystickRightY) > 0.1f) { // Check dead zone for right stick Y-axis
-        pitch_ += joystickRightY * sensitivity_; // Rotate along the X-axis (invert for natural control)
+        // Apply dead zones to the right joystick for better control
+        if (fabs(joystickRightX) > 0.1f) { // Check dead zone for right stick X-axis
+            yaw_ += joystickRightX * sensitivity_; // Rotate along the Y-axis
+        }
+        if (fabs(joystickRightY) > 0.1f) { // Check dead zone for right stick Y-axis
+            pitch_ += joystickRightY * sensitivity_; // Rotate along the X-axis (invert for natural control)
+        }
     }
 
     // Clamp pitch to avoid full rotations
